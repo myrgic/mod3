@@ -48,18 +48,24 @@ GRANT_HEADER = "X-Cogos-Grant"
 
 def kernel_grant() -> Optional[str]:
     """The grant to present to the kernel, or None when none is configured."""
+    tok = ""
     path = os.environ.get("COGOS_GRANT_FILE", "").strip()
     if path:
         try:
             with open(os.path.expanduser(path), encoding="utf-8") as f:
                 tok = f.read().strip()
-        except OSError as e:
+        except (OSError, ValueError) as e:
             logger.warning("bus-bridge: cannot read COGOS_GRANT_FILE (%s)", e.__class__.__name__)
-            tok = ""
-        if tok:
-            return tok
-    tok = os.environ.get("COGOS_GRANT", "").strip()
-    return tok or None
+    if not tok:
+        tok = os.environ.get("COGOS_GRANT", "").strip()
+    if not tok:
+        return None
+    if not tok.isascii() or not tok.isprintable():
+        # A header value must be printable ASCII; httpx would raise deep in the
+        # stream loop otherwise. Name the problem, never the value.
+        logger.warning("bus-bridge: configured kernel grant is not printable ASCII; not sending it")
+        return None
+    return tok
 
 
 def default_stream_url() -> str:
