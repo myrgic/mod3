@@ -37,6 +37,30 @@ KERNEL_BUS_STREAM_PATH = "/v1/events/stream"
 
 _DEFAULT_KERNEL_BASE = "http://localhost:6931"
 
+# The kernel gates /v1/events/stream behind a grant with scope ledger:read
+# (the stream carries the same ledger events, including turn previews, as
+# /v1/ledger). The subscriber presents one in X-Cogos-Grant when configured:
+# COGOS_GRANT_FILE (a path, read on every connect so a rotated grant is picked
+# up without a restart) wins, then COGOS_GRANT. The grant only ever goes to
+# the subscriber's own stream URL, and its value is never logged.
+GRANT_HEADER = "X-Cogos-Grant"
+
+
+def kernel_grant() -> Optional[str]:
+    """The grant to present to the kernel, or None when none is configured."""
+    path = os.environ.get("COGOS_GRANT_FILE", "").strip()
+    if path:
+        try:
+            with open(os.path.expanduser(path), encoding="utf-8") as f:
+                tok = f.read().strip()
+        except OSError as e:
+            logger.warning("bus-bridge: cannot read COGOS_GRANT_FILE (%s)", e.__class__.__name__)
+            tok = ""
+        if tok:
+            return tok
+    tok = os.environ.get("COGOS_GRANT", "").strip()
+    return tok or None
+
 
 def default_stream_url() -> str:
     """Build the kernel bus stream URL from ``COGOS_ENDPOINT`` (or the default).
@@ -137,6 +161,9 @@ class KernelBusSubscriber:
 
     def _build_headers(self) -> dict[str, str]:
         headers = {"Accept": "text/event-stream", "Cache-Control": "no-cache"}
+        grant = kernel_grant()
+        if grant:
+            headers[GRANT_HEADER] = grant
         if self._last_event_id:
             # Harmless if the kernel doesn't honor it today; future protocol
             # bump may use it for resume.
@@ -156,6 +183,20 @@ class KernelBusSubscriber:
                     params=self._build_params(),
                     headers=self._build_headers(),
                 ) as resp:
+                    if resp.status_code in (401, 403):
+                        # Not transient: retrying faster will not help. Say what
+                        # is missing once per backoff step, at warning level.
+                        logger.warning(
+                            "bus-bridge: kernel refused %s with %s; the stream needs a grant "
+                            "with scope ledger:read (set COGOS_GRANT_FILE or COGOS_GRANT) — "
+                            "backing off %.1fs",
+                            self._url,
+                            resp.status_code,
+                            backoff,
+                        )
+                        await self._sleep_or_close(backoff)
+                        backoff = min(self._max_backoff, max(self._min_backoff, backoff * 2))
+                        continue
                     if resp.status_code != 200:
                         logger.info(
                             "bus-bridge: non-200 from %s: %s — backing off %.1fs",

@@ -61,5 +61,34 @@ def test_kernel_bus_stream_url_module_attr_resolves_default(monkeypatch):
     assert bus_bridge.KERNEL_BUS_STREAM_URL.endswith("/v1/events/stream")
 
 
+def test_no_grant_header_when_unconfigured(monkeypatch):
+    monkeypatch.delenv("COGOS_GRANT", raising=False)
+    monkeypatch.delenv("COGOS_GRANT_FILE", raising=False)
+    assert bus_bridge.GRANT_HEADER not in KernelBusSubscriber()._build_headers()
+
+
+def test_grant_header_from_env(monkeypatch):
+    monkeypatch.delenv("COGOS_GRANT_FILE", raising=False)
+    monkeypatch.setenv("COGOS_GRANT", " env-grant \n")
+    assert KernelBusSubscriber()._build_headers()[bus_bridge.GRANT_HEADER] == "env-grant"
+
+
+def test_grant_file_wins_and_is_reread(monkeypatch, tmp_path):
+    f = tmp_path / "grant"
+    f.write_text("file-grant\n")
+    monkeypatch.setenv("COGOS_GRANT_FILE", str(f))
+    monkeypatch.setenv("COGOS_GRANT", "env-grant")
+    sub = KernelBusSubscriber()
+    assert sub._build_headers()[bus_bridge.GRANT_HEADER] == "file-grant"
+    f.write_text("rotated-grant")
+    assert sub._build_headers()[bus_bridge.GRANT_HEADER] == "rotated-grant"
+
+
+def test_unreadable_grant_file_falls_back_to_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("COGOS_GRANT_FILE", str(tmp_path / "missing"))
+    monkeypatch.setenv("COGOS_GRANT", "env-grant")
+    assert KernelBusSubscriber()._build_headers()[bus_bridge.GRANT_HEADER] == "env-grant"
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-v"]))
