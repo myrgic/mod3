@@ -1,208 +1,113 @@
-# Mod³ — Model Modality Modulator
+# Mod³
 
 [![CI](https://github.com/myrgic/mod3/actions/workflows/ci.yml/badge.svg)](https://github.com/myrgic/mod3/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12+-blue.svg)](https://www.python.org/downloads/)
 
-Give your AI agent a voice.
+**Give your AI agent a voice.**
 
-Mod³ is a Python MCP server that provides text-to-speech for Claude Code, Cursor, and other MCP-compatible AI tools. It runs four TTS engines locally on Apple Silicon, generates speech faster than realtime, and returns immediately so the agent keeps working while audio plays.
+Mod³ is a small local server that lets Claude Code, Cursor or any other MCP client speak
+out loud and listen back. `speak()` returns at once, so the agent goes on working while
+it talks. If you start talking, it stops.
 
-## What it does
+Speech runs on your own machine, with models downloaded on first use.
 
-- **Non-blocking speech** -- `speak()` returns immediately with a job ID. Audio plays in the background. The agent writes code while it talks.
-- **Queue-aware output** -- Every `speak()` return includes queue position, estimated wait time, and active job state. The agent knows what's playing without making a separate status call.
-- **Barge-in detection** -- VAD (voice activity detection) monitors the microphone. If the user starts talking, playback stops and the agent is notified. No talking over people.
-- **Turn-taking** -- Bidirectional awareness of who's speaking. The agent can check user state before deciding to speak or wait.
-- **Multi-model routing** -- Four TTS engines behind one interface. Voice name determines which engine handles the request.
-- **Voice profile registry** -- Cloned voices are stored as named profiles under `~/.mod3/voices/` and addressable as first-class voice IDs alongside built-in engine presets.
-- **Continuous open-mic** -- Always-on VAD with auto-start barge-in and tunable endpointing; Whisper STT uses multi-strategy deduplication (Z-function, sentence-level, N-way) to eliminate phrase doubling.
-- **Adaptive buffering** -- Two-loop pre-playback buffer: feedforward sizing from chunk-deficit telemetry (and an optional LMS-contention probe) at job start, feedback growth on drain starvation mid-utterance. Gapless playback under normal load, graceful degradation under GPU contention.
-- **Structured metrics** -- Every call returns TTFA, RTF, per-chunk timing, buffer health, underrun counts, and memory usage. The agent can diagnose its own audio quality.
-- **Observability** -- Per-phase wall-time instrumentation and W3C traceparent propagation through `CogOSProvider`; trace IDs flow from inbound request to every pipeline phase.
+## Quick start
 
-## Engines
-
-| Engine | Model | Size | TTFA | Control Surfaces |
-|--------|-------|------|------|-----------------|
-| **Kokoro** | Kokoro-82M-bf16 | 82M | ~60ms | Speed, emphasis (ALL CAPS), pacing (punctuation) |
-| **Voxtral** | Voxtral-4B-TTS-mlx-4bit | 4B | ~500ms | 20 voice presets, multi-language |
-| **Chatterbox** | chatterbox-4bit | ~1B | ~60ms | Emotion/exaggeration (0-1), voice cloning |
-| **Spark** | Spark-TTS-0.5B-bf16 | 0.5B | ~1s | Pitch (5-level), speed, gender |
-
-Models are downloaded on first use via HuggingFace Hub.
-
-### Compute backends
-
-The backend is chosen at runtime by `MOD3_BACKEND=auto|mlx|cpu` (default `auto`: `mlx` on macOS, `cpu` everywhere else).
-
-| | `mlx` (Apple Silicon) | `cpu` (Linux / WSL / Windows) |
-|---|---|---|
-| TTS | mlx-audio: Kokoro, Voxtral, Chatterbox, Spark | Kokoro via [kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx) (onnxruntime, CPU) |
-| STT | mlx-whisper | faster-whisper (CTranslate2, int8) |
-| VAD | silero | silero (unchanged) |
-
-On the `cpu` backend the MLX-only engines (`voxtral`, `chatterbox`, `chatterbox-turbo`, `spark`, and any cloned-voice
-profile on them) report `"available": false` in `GET /v1/voices` and `"unavailable"` in `GET /v1/health`, and a request
-for one returns HTTP 400 `{"reason": "engine_unavailable_on_backend"}` immediately (nothing is loaded, nothing hangs).
-Install with `requirements-cpu.txt`. Knobs: `MOD3_KOKORO_ONNX_MODEL` / `MOD3_KOKORO_ONNX_VOICES` / `MOD3_KOKORO_ONNX_REPO`
-(default `onnx-community/Kokoro-82M-v1.0-ONNX` from the HF cache), `MOD3_STT_CPU_MODEL` (default `small`, ~1 s for a 2 s utterance on 12 cores;
-`deepdml/faster-whisper-large-v3-turbo-ct2` is ~4 s), `MOD3_STT_CPU_SMALL_MODEL`, `MOD3_STT_COMPUTE_TYPE`, `MOD3_STT_DEVICE`.
-
-## Quick Start
+On a Mac with Apple Silicon, with [Homebrew](https://brew.sh) and Python 3.12 or newer:
 
 ```bash
 git clone https://github.com/myrgic/mod3.git
 cd mod3
 ./setup.sh
+.venv/bin/python server.py --http
 ```
 
-### HTTP-MCP (recommended)
-
-Start mod3 as a persistent daemon and connect via HTTP-MCP. This is the canonical transport going forward. The daemon stays alive between agent sessions so TTS engines stay warm and multiple clients can share one instance.
+Then point your MCP client at it:
 
 ```bash
-# Start the server (or configure as a launchd service)
-python server.py --http
+claude mcp add --transport http mod3 http://localhost:7860/mcp
 ```
 
-Then point your MCP client at the HTTP-MCP endpoint:
+or, in an `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
-    "mod3": {
-      "type": "http",
-      "url": "http://localhost:7860/mcp"
-    }
+    "mod3": { "type": "http", "url": "http://localhost:7860/mcp" }
   }
 }
 ```
 
-### stdio MCP (deprecated)
+Ask the agent to say something. There is also a dashboard, with chat, settings and
+traces, at `http://localhost:7860/dashboard`.
 
-> **Deprecated.** stdio MCP is still functional but is being phased out. Each client session spawns a new mod3 process, which means TTS engines cold-start on every connection (~60s for Kokoro) and state is not shared across sessions. Prefer HTTP-MCP above. A `DeprecationWarning` is printed to stderr at boot when this path is active. Removal is tracked in [issue #11](https://github.com/myrgic/mod3/issues/11).
+### Linux, WSL and Windows
 
-For users who have not migrated yet, the stdio path remains available. Add to your project's `.mcp.json`:
-
-```json
-{
-  "mcpServers": {
-    "mod3": {
-      "command": "/path/to/mod3/.venv/bin/python",
-      "args": ["/path/to/mod3/server.py"]
-    }
-  }
-}
-```
-
-## MCP Tools
-
-### `speak(text, voice?, stream?, speed?, emotion?)`
-
-Synthesize text and play through speakers. Returns immediately with a job ID, queue state, and estimated wait time.
-
-```
-speak("Hello world")                                        → default voice (eng_uk_m_davids @ 1.25x)
-speak("Hello world", voice="casual_male")                   → Voxtral
-speak("Hello world", voice="chatterbox", emotion=0.8)       → Chatterbox with high emotion
-speak("Hello world", voice="am_michael", speed=1.4)         → Kokoro fast
-```
-
-### `output(text, mode?, stream?)`
-
-Unified output tool. `mode` selects the channel: `"audio"` (TTS only), `"text"` (dashboard chat bubble only), or `"both"` (simultaneous TTS + chat bubble). Defaults to `"audio"`. Replaces separate speak-and-notify patterns with a single call.
-
-### `speech_status(job_id?, verbose?)`
-
-Check if speech is still playing, or get metrics from the last completed job. Pass `verbose=True` for per-chunk detail.
-
-### `stop()`
-
-Interrupt current speech immediately.
-
-### `vad_check()`
-
-Check microphone for voice activity. Returns whether the user is currently speaking, enabling the agent to wait for a natural pause before responding.
-
-### `list_voices()`
-
-List all available voices grouped by engine, with control surface tags. Includes cloned voices from the voice profile registry (`~/.mod3/voices/`).
-
-### `set_output_device(device?)`
-
-List audio output devices, or switch the active one mid-session.
-
-### `diagnostics()`
-
-Show loaded engines, active jobs, output device, and last generation metrics.
-
-## Claude Code Channel & Dashboard
-
-Mod³ can also attach directly to a Claude Code session as a Channel (Anthropic's
-channel primitive), instead of running as a plain MCP server. Each Claude Code
-session spawns `clients/channel_client.py`, which registers a "seat" on the mod3
-daemon and forwards messages typed in the browser dashboard to Claude Code as
-`notifications/claude/channel`. Claude replies with the `mod3_dashboard_post` and
-`mod3_speak` tools, so a conversation can move between typed dashboard messages
-and spoken audio without leaving the session.
+These run on the CPU, with Kokoro for speech and faster-whisper for listening:
 
 ```bash
-claude --dangerously-load-development-channels server:mod3
+uv venv --python 3.12 .venv
+uv pip install --python .venv/bin/python -r requirements-cpu.txt \
+  --index-url https://download.pytorch.org/whl/cpu \
+  --extra-index-url https://pypi.org/simple --index-strategy unsafe-best-match
+.venv/bin/python server.py --http
 ```
 
-The dashboard itself is served at `http://localhost:7860/dashboard` once the
-daemon is running (`python server.py --http`).
+To play sound from the server itself, also install PortAudio (`libportaudio2`) and the
+`sounddevice` package. The backend is chosen for you; `MOD3_BACKEND=mlx` or `cpu`
+overrides it.
 
-See [CHANNELS.md](CHANNELS.md) for the full protocol -- message flow, seat
-lifecycle, access control and pairing for remote clients, and the HTTP endpoints
-involved. Channels is currently an Anthropic research-preview feature and may
-need enabling for your organization before `--dangerously-load-development-channels`
-works.
+## Voices
 
-## Architecture
+| Engine | Size | First sound | What you can shape | Runs on |
+|---|---|---|---|---|
+| **Kokoro** | 82M | about 60 ms | speed, emphasis (ALL CAPS), pacing (punctuation) | Mac, CPU |
+| **Chatterbox** | about 1B | about 60 ms | emotion, voice cloning | Mac |
+| **Voxtral** | 4B | about 500 ms | 20 presets, several languages | Mac |
+| **Spark** | 0.5B | about 1 s | pitch, speed, gender | Mac |
 
-Key modules:
+The voice you name picks the engine. The default is Kokoro's `bm_lewis` at 1.25× speed.
+Cloned voices are kept in `~/.mod3/voices/` and used by name like the rest.
 
-- **`server.py`** -- MCP tool definitions, multi-model registry, sentence chunking, non-blocking job management, queue-aware returns
-- **`http_api.py`** -- FastAPI HTTP server; mounts the HTTP-MCP transport at `/mcp`, the ACP WebSocket endpoint at `/ws/acp`, and per-session audio at `/ws/audio/{session_id}`; implements ACP `session/list`, `session/load`, `session/resume`, and `authenticate`
-- **`channels.py`** -- `ChannelMode` enum (passthrough / transcribe / agent) and composable directed-acyclic stage graph; pipeline stages are wired at startup from registered `@register_stage` classes
-- **`inbound.py`** -- Intentional pipeline stages (VAD, STT, intent classification) as `@register_stage`-decorated classes; consumed by the channel stage graph
-- **`bus.py`** -- Session-aware event bus; sessions are first-class, per-session routing replaces broadcast fan-out (ADR-082)
-- **`bus_bridge.py`** -- SSE bridge that forwards CogOS kernel events (identity projection, voice config) to connected dashboard and channel clients
-- **`seats.py`** -- Seat registration and identity claim management; `register_session` emits `presence.started` with `iss`/`sub` pairs for both user and agent identities
-- **`identity_projection_handler.py`** -- Handles incoming CogOS identity-projection events; updates active seat voice config from `IdentityVoiceProfile`
-- **`adaptive_player.py`** -- Callback-based audio playback with EMA arrival rate tracking, adaptive startup threshold, and structured metrics collection
-- **`voice_profiles.py`** / **`voice_profile_io.py`** / **`voice_profile_schema.py`** -- Voice profile registry and schema; cloned voices stored under `~/.mod3/voices/` addressable as first-class voice IDs; `IdentityVoiceProfile` schema mirrors the CogOS identity CRD for voice config received via projection events
-- **`chat_flow_log.py`** -- Structured turn lifecycle log with per-phase wall-time instrumentation and W3C traceparent propagation
-- **`dashboard/`** -- Three-column browser dashboard: sessions sidebar, main chat panel, and Settings / Traces / Debug side panel with hierarchical span tree
+```
+speak("Hello world")
+speak("Hello world", voice="am_michael", speed=1.4)       # Kokoro
+speak("Hello world", voice="casual_male")                 # Voxtral
+speak("Hello world", voice="chatterbox", emotion=0.8)     # Chatterbox
+```
 
-The adaptive player is model-agnostic. Any TTS engine that produces audio chunks feeds the same pipeline.
+## Tools for the agent
 
-## Requirements
+| Tool | What it does |
+|---|---|
+| `speak` | Say something. Returns a job id, the queue and the expected wait. |
+| `output` | One call for sound, a dashboard message, or both. |
+| `stop` | Stop talking now. |
+| `speech_status` | What is playing, or how the last job went. |
+| `await_voice_input` | Wait for the person to say something. |
+| `vad_check` | Tell whether an audio file has speech in it. |
+| `list_voices`, `set_output_device`, `diagnostics` | See and change the setup. |
+| `register_session`, `set_session_voice`, `list_sessions`, `deregister_session` | Give each of several agents its own voice and queue. |
+| `send_text`, `mod3_dashboard_post` | Write to the dashboard's chat. |
 
-- macOS with Apple Silicon (M1/M2/M3/M4) for the `mlx` backend, or any Linux/WSL/Windows box for the `cpu` backend (`requirements-cpu.txt`)
-- Python 3.12+
-- espeak-ng (`brew install espeak-ng`) -- required for Kokoro's phonemizer on macOS (the cpu backend bundles espeak via `espeakng-loader`)
+[The voice skill](skills/voice/SKILL.md) teaches an agent when to speak and when to
+write. In short: speak what is passing, write what should last.
 
-## Using Voice as a Modality
+## More
 
-See [`skills/voice/SKILL.md`](skills/voice/SKILL.md) for the full guide on dual-modal communication -- when to speak vs write, non-blocking patterns, reading metrics, and anti-patterns.
+- [CHANNELS.md](CHANNELS.md): attach Mod³ to a running Claude Code session, so typed
+  dashboard messages and speech are one conversation. It uses a Claude Code research
+  preview.
+- [docs/REFERENCE.md](docs/REFERENCE.md): backends, settings and how the modules fit together.
+- [CHANGELOG.md](CHANGELOG.md): what changed.
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to work on it.
 
-Voice carries the ephemeral (context, intent, tone). Text carries the persistent (code, data, decisions). Both channels active simultaneously.
+Running it over stdio still works but is
+[on its way out](https://github.com/myrgic/mod3/issues/11): each client then starts its
+own server and loads the models again.
 
-## Ecosystem
-
-Mod³ is the voice layer in the [CogOS](https://github.com/myrgic/cogos) ecosystem. It integrates as a modality channel -- the kernel routes intents to Mod³ when voice output is appropriate. Works standalone without CogOS.
-
-| Repo | Purpose |
-|------|---------|
-| [cogos](https://github.com/myrgic/cogos) | The daemon |
-| **mod3** | **Voice -- this repo** |
-| [constellation](https://github.com/myrgic/constellation) | Distributed identity and trust |
-| [plugins](https://github.com/myrgic/plugins) | Agent skill library |
-| [charts](https://github.com/myrgic/charts) | Helm charts for deployment |
+Mod³ works by itself. With [CogOS](https://github.com/myrgic/cogos), it is the kernel's
+voice.
 
 ## License
 
-MIT
+[MIT](LICENSE)
