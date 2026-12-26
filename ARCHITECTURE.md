@@ -9,7 +9,7 @@
 > longer exist or no longer work the way it describes.
 >
 > For the current architecture, see:
-> - the [Architecture section in README.md](README.md#architecture) for the
+> - the [Modules section in docs/REFERENCE.md](docs/REFERENCE.md#modules) for the
 >   current module map
 > - [CHANNELS.md](CHANNELS.md) for the Claude Code Channel / dashboard
 >   system that replaced the design below

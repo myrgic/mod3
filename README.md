@@ -97,8 +97,7 @@ write. In short: speak what is passing, write what should last.
 - [CHANNELS.md](CHANNELS.md): attach Mod³ to a running Claude Code session, so typed
   dashboard messages and speech are one conversation. It uses a Claude Code research
   preview.
-- [ARCHITECTURE.md](ARCHITECTURE.md): how the pieces fit.
-- [docs/REFERENCE.md](docs/REFERENCE.md): backends, settings and modules.
+- [docs/REFERENCE.md](docs/REFERENCE.md): backends, settings and how the modules fit together.
 - [CHANGELOG.md](CHANGELOG.md): what changed.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to work on it.
 
