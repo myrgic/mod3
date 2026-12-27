@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Added: a speech provider script for Hermes
+
+- **`scripts/mod3-tts.sh`** lets Hermes speak through the local Mod³ server as a command-type TTS provider. It posts the text to `/v1/audio/speech` and turns the WAV it gets back into the format Hermes asked for (needs `curl`, `ffmpeg` and `python3`). It uses one temporary file and removes it at the end, also when the server answers with an error.
+
 ### Added — a non-MLX compute backend: mod3 now runs on Linux/WSL/Windows (ONNX Kokoro TTS + faster-whisper STT)
 
 - **mod3 was MLX-only** (`engine.get_model` loaded through `mlx_audio`, every STT call site called `mlx_whisper`), so it could not run on any machine without Apple Silicon. A runtime-selected backend (`backend.py`, `MOD3_BACKEND=auto|mlx|cpu`; `auto` = `mlx` on Darwin, `cpu` elsewhere) now picks the stack: on `cpu`, Kokoro runs through `kokoro-onnx` (`tts_onnx.py`, an object exposing the same `sample_rate` / `generate()` surface `engine.generate_audio` already consumes, so sentence splitting, gaps and the end feather are shared code) and STT through `faster-whisper` (`stt_backend.py`). Every STT call (`modules/voice.py` x6, `channels.py`, `mod3/worker/stt.py`) now goes through `stt_backend.transcribe`, a drop-in for `mlx_whisper.transcribe`; on the `mlx` backend it forwards the exact same arguments. VAD is unchanged (silero already ran on CPU).

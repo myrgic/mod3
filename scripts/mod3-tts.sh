@@ -15,7 +15,9 @@ SPEED="${5:-1.0}"
 [ -z "$SPEED" ] && SPEED="1.0"
 MOD3_URL="${MOD3_URL:-http://127.0.0.1:7860}"
 
-TMP_WAV="$(mktemp -t mod3tts).wav"
+# One file, the one mktemp made, so the trap removes all there is. The full
+# template works with both GNU and BSD mktemp; ffmpeg reads WAV by its content.
+TMP_WAV="$(mktemp "${TMPDIR:-/tmp}/mod3tts.XXXXXX")"
 trap 'rm -f "$TMP_WAV"' EXIT
 
 # JSON-encode the input text safely (python3 stdlib only).
